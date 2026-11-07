@@ -20,11 +20,14 @@ class _AddReminderPageState extends State<AddReminderPage>
   late AnimationController _animController;
   bool _isOneTime = false;
   late DateTime _oneTimeDate;
+  late DateTime _startDate;
+  DateTime? _endDate;
 
   @override
   void initState() {
     super.initState();
     final init = widget.initialDate ?? DateTime.now();
+    _startDate = DateTime(init.year, init.month, init.day);
     _oneTimeDate = DateTime(init.year, init.month, init.day);
     _selectedDays = List.generate(
       7,
@@ -123,6 +126,8 @@ class _AddReminderPageState extends State<AddReminderPage>
           isMissedToday: false,
           selectedDays: selectedDayIndices,
           oneTimeDate: _isOneTime ? _oneTimeDate : null,
+          startDate: _isOneTime ? null : _startDate,
+          endDate: _isOneTime ? null : _endDate,
           createdAt: DateTime.now(),
         );
         Provider.of<ReminderProvider>(
@@ -419,6 +424,159 @@ class _AddReminderPageState extends State<AddReminderPage>
                     );
                   }),
                 ),
+              if (!_isOneTime) ...[
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: Colors.grey.shade300),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.date_range_rounded,
+                        size: 20,
+                        color: Color(0xFF1F4D45),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              "Start Date",
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                color: Colors.grey.shade600,
+                              ),
+                            ),
+                            Text(
+                              "${_startDate.year}-${_startDate.month.toString().padLeft(2, '0')}-${_startDate.day.toString().padLeft(2, '0')}",
+                              style: GoogleFonts.inter(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      TextButton(
+                        key: const Key('add_reminder_change_start_date'),
+                        onPressed: () async {
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate: _startDate,
+                            firstDate: DateTime(2020),
+                            lastDate: DateTime(2035),
+                          );
+                          if (picked != null) {
+                            setState(
+                              () => _startDate = DateTime(
+                                picked.year,
+                                picked.month,
+                                picked.day,
+                              ),
+                            );
+                          }
+                        },
+                        child: Text(
+                          "Change",
+                          style: GoogleFonts.inter(
+                            color: const Color(0xFF1F4D45),
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: Colors.grey.shade300),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.event_busy_rounded,
+                        size: 20,
+                        color: Color(0xFF1F4D45),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              "End Date (Optional)",
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                color: Colors.grey.shade600,
+                              ),
+                            ),
+                            Text(
+                              _endDate != null
+                                  ? "${_endDate!.year}-${_endDate!.month.toString().padLeft(2, '0')}-${_endDate!.day.toString().padLeft(2, '0')}"
+                                  : "No end date",
+                              style: GoogleFonts.inter(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: _endDate != null
+                                    ? Colors.black87
+                                    : Colors.grey.shade500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_endDate != null)
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () => setState(() => _endDate = null),
+                          tooltip: 'Clear End Date',
+                        ),
+                      TextButton(
+                        key: const Key('add_reminder_change_end_date'),
+                        onPressed: () async {
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate: _endDate ?? _startDate,
+                            firstDate: _startDate,
+                            lastDate: DateTime(2035),
+                          );
+                          if (picked != null) {
+                            setState(
+                              () => _endDate = DateTime(
+                                picked.year,
+                                picked.month,
+                                picked.day,
+                              ),
+                            );
+                          }
+                        },
+                        child: Text(
+                          _endDate == null ? "Set" : "Change",
+                          style: GoogleFonts.inter(
+                            color: const Color(0xFF1F4D45),
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 24),
               _SectionCard(key: _morningKey, title: "Morning", emoji: "🌅"),
               const SizedBox(height: 16),

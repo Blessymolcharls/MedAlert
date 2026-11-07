@@ -448,6 +448,20 @@ class _MedicationTimelineCardState extends State<MedicationTimelineCard>
         statusBadgeBg = Colors.grey.withValues(alpha: 0.2);
         statusTextColor = const Color(0xFF212121);
         break;
+      case DoseStatus.snoozed:
+        leftAccent = const Color(0xFFF57F17);
+        statusLabel = "Snoozed";
+        statusBadgeBg = Colors.orange.withValues(alpha: 0.22);
+        statusTextColor = const Color(0xFFE65100);
+        break;
+      case DoseStatus.notScheduled:
+        leftAccent = Colors.grey.shade400;
+        statusLabel = "Not Scheduled";
+        statusBadgeBg = Colors.grey.withValues(alpha: 0.12);
+        statusTextColor = Colors.grey.shade700;
+        cardBg = isDark ? const Color(0xFF1E1E1E) : Colors.grey.shade50;
+        borderColor = isDark ? Colors.grey.shade800 : Colors.grey.shade300;
+        break;
     }
 
     final formattedTakenTime = takenAt != null

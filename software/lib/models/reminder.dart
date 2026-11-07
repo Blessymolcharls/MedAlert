@@ -35,6 +35,30 @@ class Reminder {
 
   bool get isOneTime => oneTimeDate != null;
 
+  DateTime? get effectiveStartDate {
+    if (startDate != null) {
+      final s = startDate!.toLocal();
+      return DateTime(s.year, s.month, s.day);
+    }
+    if (oneTimeDate != null) {
+      final o = oneTimeDate!.toLocal();
+      return DateTime(o.year, o.month, o.day);
+    }
+    return null;
+  }
+
+  DateTime? get effectiveEndDate {
+    if (oneTimeDate != null) {
+      final o = oneTimeDate!.toLocal();
+      return DateTime(o.year, o.month, o.day);
+    }
+    if (endDate != null) {
+      final e = endDate!.toLocal();
+      return DateTime(e.year, e.month, e.day);
+    }
+    return null;
+  }
+
   bool get isValid =>
       id.isNotEmpty &&
       name.trim().isNotEmpty &&
@@ -44,32 +68,24 @@ class Reminder {
               selectedDays.every((d) => d >= 0 && d <= 6)));
 
   bool isScheduledOnDate(DateTime date) {
-    final target = DateTime(date.year, date.month, date.day);
+    final d = date.toLocal();
+    final target = DateTime(d.year, d.month, d.day);
     if (oneTimeDate != null) {
       final oneTime = DateTime(
-        oneTimeDate!.year,
-        oneTimeDate!.month,
-        oneTimeDate!.day,
+        oneTimeDate!.toLocal().year,
+        oneTimeDate!.toLocal().month,
+        oneTimeDate!.toLocal().day,
       );
       return target.isAtSameMomentAs(oneTime);
     }
-    if (startDate != null) {
-      final start = DateTime(
-        startDate!.year,
-        startDate!.month,
-        startDate!.day,
-      );
-      if (target.isBefore(start)) return false;
+    if (effectiveStartDate != null) {
+      if (target.isBefore(effectiveStartDate!)) return false;
     }
-    if (endDate != null) {
-      final end = DateTime(
-        endDate!.year,
-        endDate!.month,
-        endDate!.day,
-      );
-      if (target.isAfter(end)) return false;
+
+    if (effectiveEndDate != null) {
+      if (target.isAfter(effectiveEndDate!)) return false;
     }
-    final dayIndex = date.weekday - 1; // 0=Mon, 6=Sun
+    final dayIndex = d.weekday - 1; // 0=Mon, 6=Sun
     return selectedDays.contains(dayIndex);
   }
 
@@ -140,6 +156,7 @@ class Reminder {
     DateTime? startDate,
     DateTime? endDate,
     bool clearOneTimeDate = false,
+    bool clearEndDate = false,
   }) {
     return Reminder(
       id: id ?? this.id,
@@ -155,7 +172,7 @@ class Reminder {
       isMissedToday: isMissedToday ?? this.isMissedToday,
       oneTimeDate: clearOneTimeDate ? null : (oneTimeDate ?? this.oneTimeDate),
       startDate: startDate ?? this.startDate,
-      endDate: endDate ?? this.endDate,
+      endDate: clearEndDate ? null : (endDate ?? this.endDate),
     );
   }
 

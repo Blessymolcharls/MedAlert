@@ -108,7 +108,10 @@ class ReminderProvider with ChangeNotifier {
         prefs.getString('last_reset_date') ??
         "Never";
 
-    // 4. Run daily reset check
+    // 4. Cleanup any legacy/incorrect occurrences before start date or after end date
+    cleanupInvalidOccurrences();
+
+    // 5. Run daily reset check
     await checkDailyReset();
 
     _isLoading = false;
@@ -147,7 +150,9 @@ class ReminderProvider with ChangeNotifier {
     if (index != -1) {
       NotificationService().cancelReminderNotifications(_reminders[index]);
       _reminders[index] = updated;
+      cleanupInvalidOccurrences();
       _saveReminders();
+      _saveOccurrences();
       NotificationService().scheduleWeeklyNotification(updated);
       notifyListeners();
     }
@@ -166,39 +171,103 @@ class ReminderProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  /// Identifies and safely cleans up incorrectly generated dose records before medication
+  /// start date or after end date, while strictly preserving legitimate historical records
+  /// (such as taken or skipped doses).
+  void cleanupInvalidOccurrences() {
+    final reminderMap = {for (var r in _reminders) r.id: r};
+    final keysToRemove = <String>[];
+
+    _occurrences.forEach((key, occ) {
+      final reminder = reminderMap[occ.reminderId];
+      if (reminder != null) {
+        final parts = occ.dateString.split('-');
+        if (parts.length == 3) {
+          final y = int.tryParse(parts[0]);
+          final m = int.tryParse(parts[1]);
+          final d = int.tryParse(parts[2]);
+          if (y != null && m != null && d != null) {
+            final occDate = DateTime(y, m, d);
+            final isBeforeStart = reminder.effectiveStartDate != null &&
+                occDate.isBefore(reminder.effectiveStartDate!);
+            final isAfterEnd = reminder.effectiveEndDate != null &&
+                occDate.isAfter(reminder.effectiveEndDate!);
+
+            // If before start date or after end date, and NOT legitimately taken and NOT skipped:
+            // This is an invalid record -> safely clean it up!
+            if ((isBeforeStart || isAfterEnd) && !occ.isTaken && !occ.isSkipped) {
+              keysToRemove.add(key);
+            }
+          }
+        }
+      }
+    });
+
+    for (var k in keysToRemove) {
+      _occurrences.remove(k);
+    }
+  }
+
   /// Returns or initializes a dose occurrence for a specific date.
+  /// Scheduled dates add to [_occurrences], while unscheduled dates (e.g. before start date)
+  /// return a transient instance so invalid dose records are never created before start date.
   DoseOccurrence getOccurrence(String reminderId, DateTime date) {
     final dateKey = DoseOccurrence.toDateKey(date);
     final key = '${reminderId}_$dateKey';
-    return _occurrences.putIfAbsent(
-      key,
-      () => DoseOccurrence(reminderId: reminderId, dateString: dateKey),
+    if (_occurrences.containsKey(key)) {
+      return _occurrences[key]!;
+    }
+
+    final newOcc = DoseOccurrence(reminderId: reminderId, dateString: dateKey);
+    final reminder = _reminders.cast<Reminder?>().firstWhere(
+      (r) => r?.id == reminderId,
+      orElse: () => null,
     );
+
+    // Only create and persist in _occurrences if eligible (scheduled on date)
+    if (reminder != null && reminder.isScheduledOnDate(date)) {
+      _occurrences[key] = newOcc;
+    }
+    return newOcc;
   }
 
   /// Calculates the dose status for a reminder on a given date.
+  /// Dates before start date or not scheduled return [DoseStatus.notScheduled]
+  /// unless an explicit legitimate user action (taken/skipped) was recorded.
   DoseStatus getDoseStatus(
     Reminder reminder,
     DateTime date, {
     DateTime? referenceNow,
   }) {
-    final occ = getOccurrence(reminder.id, date);
-    return occ.calculateStatus(reminder, referenceTime: referenceNow);
+    final dateKey = DoseOccurrence.toDateKey(date);
+    final key = '${reminder.id}_$dateKey';
+    final occ = _occurrences[key];
+
+    // Legitimate user recorded action (taken/skipped) is always preserved
+    if (occ != null && occ.isTaken) return DoseStatus.taken;
+    if (occ != null && occ.isSkipped) return DoseStatus.skipped;
+
+    if (!reminder.isScheduledOnDate(date)) {
+      return DoseStatus.notScheduled;
+    }
+
+    final activeOcc = occ ?? getOccurrence(reminder.id, date);
+    return activeOcc.calculateStatus(reminder, referenceTime: referenceNow);
   }
 
   DateTime? getDoseTakenAt(String reminderId, DateTime date) {
-    final occ = getOccurrence(reminderId, date);
-    return occ.takenAt;
+    final dateKey = DoseOccurrence.toDateKey(date);
+    return _occurrences['${reminderId}_$dateKey']?.takenAt;
   }
 
   bool getDoseSkipped(String reminderId, DateTime date) {
-    final occ = getOccurrence(reminderId, date);
-    return occ.isSkipped;
+    final dateKey = DoseOccurrence.toDateKey(date);
+    return _occurrences['${reminderId}_$dateKey']?.isSkipped ?? false;
   }
 
   String? getDoseSkipReason(String reminderId, DateTime date) {
-    final occ = getOccurrence(reminderId, date);
-    return occ.skipReason;
+    final dateKey = DoseOccurrence.toDateKey(date);
+    return _occurrences['${reminderId}_$dateKey']?.skipReason;
   }
 
   /// Explicitly confirms intake for a dose on a given date (default today).
@@ -207,12 +276,17 @@ class ReminderProvider with ChangeNotifier {
     final index = _reminders.indexWhere((r) => r.id == id);
     if (index != -1) {
       final occ = getOccurrence(id, targetDate);
+      final dateKey = DoseOccurrence.toDateKey(targetDate);
+      final key = '${id}_$dateKey';
       final now = DateTime.now();
       occ.isTaken = true;
       occ.takenAt = now;
       occ.isExplicitlyMissed = false;
       occ.isSkipped = false;
       occ.skipReason = null;
+      occ.isSnoozed = false;
+      occ.snoozedUntil = null;
+      _occurrences[key] = occ;
 
       // Update today's cache on reminder model
       final todayKey = DoseOccurrence.toDateKey(now);
@@ -234,10 +308,15 @@ class ReminderProvider with ChangeNotifier {
     final index = _reminders.indexWhere((r) => r.id == id);
     if (index != -1) {
       final occ = getOccurrence(id, targetDate);
+      final dateKey = DoseOccurrence.toDateKey(targetDate);
+      final key = '${id}_$dateKey';
       occ.isSkipped = true;
       occ.skipReason = reason;
       occ.isTaken = false;
       occ.isExplicitlyMissed = false;
+      occ.isSnoozed = false;
+      occ.snoozedUntil = null;
+      _occurrences[key] = occ;
 
       final todayKey = DoseOccurrence.toDateKey(DateTime.now());
       if (occ.dateString == todayKey) {
@@ -247,6 +326,28 @@ class ReminderProvider with ChangeNotifier {
 
       _saveOccurrences();
       _saveReminders();
+      notifyListeners();
+    }
+  }
+
+  /// Snoozes a dose for a given date by [duration] (default 15 minutes).
+  void snoozeDose(
+    String id, {
+    DateTime? date,
+    Duration duration = const Duration(minutes: 15),
+  }) {
+    final targetDate = date ?? DateTime.now();
+    final index = _reminders.indexWhere((r) => r.id == id);
+    if (index != -1) {
+      final occ = getOccurrence(id, targetDate);
+      final dateKey = DoseOccurrence.toDateKey(targetDate);
+      final key = '${id}_$dateKey';
+      final now = DateTime.now();
+      occ.isSnoozed = true;
+      occ.snoozedUntil = now.add(duration);
+      _occurrences[key] = occ;
+
+      _saveOccurrences();
       notifyListeners();
     }
   }
@@ -393,8 +494,9 @@ class ReminderProvider with ChangeNotifier {
   /// Returns all reminders scheduled for a specific calendar date, sorted chronologically.
   ///
   /// - Future dates and current day evaluate active reminder schedule (`isScheduledOnDate`).
-  /// - Past dates also preserve reminders if historical dose activity exists (`isTaken`, `isSkipped`, or `isExplicitlyMissed`),
+  /// - Past dates also preserve reminders if legitimate historical dose activity exists (`isTaken` or `isSkipped`),
   ///   even if the recurring schedule was subsequently edited.
+  /// - Incorrect dose records before start date or after end date are filtered out.
   List<Reminder> getRemindersForDate(DateTime date) {
     final dateKey = DoseOccurrence.toDateKey(date);
     final todayKey = DoseOccurrence.toDateKey(DateTime.now());
@@ -405,11 +507,22 @@ class ReminderProvider with ChangeNotifier {
         return true;
       }
       if (isPast) {
+        final d = date.toLocal();
+        final targetDate = DateTime(d.year, d.month, d.day);
+        final isBeforeStart = r.effectiveStartDate != null &&
+            targetDate.isBefore(r.effectiveStartDate!);
+        final isAfterEnd = r.effectiveEndDate != null &&
+            targetDate.isAfter(r.effectiveEndDate!);
+
         final occKey = '${r.id}_$dateKey';
         final occ = _occurrences[occKey];
-        if (occ != null &&
-            (occ.isTaken || occ.isSkipped || occ.isExplicitlyMissed)) {
-          return true;
+        if (occ != null) {
+          if (occ.isTaken || occ.isSkipped) {
+            return true;
+          }
+          if (occ.isExplicitlyMissed && !isBeforeStart && !isAfterEnd) {
+            return true;
+          }
         }
       }
       return false;
@@ -447,7 +560,9 @@ class ReminderProvider with ChangeNotifier {
   int getUpcomingCountForDate(DateTime date, {DateTime? referenceNow}) {
     return getRemindersForDate(date).where((r) {
       final s = getDoseStatus(r, date, referenceNow: referenceNow);
-      return s == DoseStatus.upcoming || s == DoseStatus.pending;
+      return s == DoseStatus.upcoming ||
+          s == DoseStatus.pending ||
+          s == DoseStatus.snoozed;
     }).length;
   }
 
@@ -481,9 +596,9 @@ class ReminderProvider with ChangeNotifier {
 
   /// Calculates the day status applying the required status precedence:
   /// 1. If any dose is missed -> Red ([DayMedicationStatus.missed])
-  /// 2. Else if any dose is upcoming/pending -> Yellow/Amber ([DayMedicationStatus.upcoming])
+  /// 2. Else if any dose is upcoming/pending/snoozed -> Yellow/Amber ([DayMedicationStatus.upcoming])
   /// 3. Else if ALL scheduled doses are completed (taken or skipped) -> Green ([DayMedicationStatus.completed])
-  /// 4. If no doses scheduled -> [DayMedicationStatus.none]
+  /// 4. If no doses scheduled or all unscheduled -> [DayMedicationStatus.none]
   DayMedicationStatus getDayStatus(DateTime date, {DateTime? referenceNow}) {
     final list = getRemindersForDate(date);
     if (list.isEmpty) return DayMedicationStatus.none;
@@ -491,28 +606,37 @@ class ReminderProvider with ChangeNotifier {
     int missedCount = 0;
     int upcomingOrPendingCount = 0;
     int completedCount = 0;
+    int scheduledCount = 0;
 
     for (final r in list) {
       final status = getDoseStatus(r, date, referenceNow: referenceNow);
+      if (status == DoseStatus.notScheduled) {
+        continue;
+      }
+      scheduledCount++;
       if (status == DoseStatus.missed) {
         missedCount++;
-      } else if (status == DoseStatus.upcoming || status == DoseStatus.pending) {
+      } else if (status == DoseStatus.upcoming ||
+          status == DoseStatus.pending ||
+          status == DoseStatus.snoozed) {
         upcomingOrPendingCount++;
       } else if (status == DoseStatus.taken || status == DoseStatus.skipped) {
         completedCount++;
       }
     }
 
+    if (scheduledCount == 0) return DayMedicationStatus.none;
     if (missedCount > 0) return DayMedicationStatus.missed;
     if (upcomingOrPendingCount > 0) return DayMedicationStatus.upcoming;
-    if (completedCount == list.length && completedCount > 0) {
+    if (completedCount == scheduledCount && completedCount > 0) {
       return DayMedicationStatus.completed;
     }
 
     return DayMedicationStatus.none;
   }
 
-  /// Returns individual dose statuses for all doses on [date] in chronological order.
+  /// Returns individual dose statuses for all scheduled doses on [date] in chronological order.
+  /// Excludes doses that are not scheduled on this date.
   List<DoseStatus> getDoseStatusesForDate(
     DateTime date, {
     DateTime? referenceNow,
@@ -520,7 +644,80 @@ class ReminderProvider with ChangeNotifier {
     final list = getRemindersForDate(date);
     return list
         .map((r) => getDoseStatus(r, date, referenceNow: referenceNow))
+        .where((s) => s != DoseStatus.notScheduled)
         .toList();
+  }
+
+  /// Calculates medication adherence percentage (0.0 to 100.0) across a date range.
+  ///
+  /// Only eligible scheduled doses (on or after medication start date, on or before
+  /// end date, and on scheduled days) are included in the calculation.
+  /// Unscheduled dates and dates before medication initiation are strictly excluded
+  /// and do NOT reduce adherence.
+  ///
+  /// Completed doses include taken doses and skipped doses.
+  double calculateAdherence({
+    DateTime? startDate,
+    DateTime? endDate,
+    String? reminderId,
+    DateTime? referenceNow,
+  }) {
+    final now = referenceNow ?? DateTime.now();
+    final end = endDate ?? now;
+    final start = startDate ?? end.subtract(const Duration(days: 30));
+
+    final normStart = DateTime(start.year, start.month, start.day);
+    final normEnd = DateTime(end.year, end.month, end.day);
+
+    if (normStart.isAfter(normEnd)) return 100.0;
+
+    int totalEligible = 0;
+    int completedCount = 0;
+
+    final targetReminders = reminderId != null
+        ? _reminders.where((r) => r.id == reminderId).toList()
+        : _reminders;
+
+    if (targetReminders.isEmpty) return 100.0;
+
+    final todayKey = DoseOccurrence.toDateKey(now);
+
+    for (var date = normStart;
+        !date.isAfter(normEnd);
+        date = date.add(const Duration(days: 1))) {
+      final dateKey = DoseOccurrence.toDateKey(date);
+      // Only evaluate doses up to today (do not penalize future days)
+      if (dateKey.compareTo(todayKey) > 0) continue;
+
+      for (final r in targetReminders) {
+        if (r.isScheduledOnDate(date)) {
+          final status = getDoseStatus(r, date, referenceNow: now);
+          if (status != DoseStatus.notScheduled) {
+            totalEligible++;
+            if (status == DoseStatus.taken || status == DoseStatus.skipped) {
+              completedCount++;
+            }
+          }
+        }
+      }
+    }
+
+    if (totalEligible == 0) return 100.0;
+    return (completedCount / totalEligible) * 100.0;
+  }
+
+  double getAdherenceRate({
+    DateTime? startDate,
+    DateTime? endDate,
+    String? reminderId,
+    DateTime? referenceNow,
+  }) {
+    return calculateAdherence(
+      startDate: startDate,
+      endDate: endDate,
+      reminderId: reminderId,
+      referenceNow: referenceNow,
+    ) / 100.0;
   }
 
   int getTodayTotalCount({DateTime? referenceDate}) =>

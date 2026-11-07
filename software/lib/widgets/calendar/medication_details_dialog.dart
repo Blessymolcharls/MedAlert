@@ -47,6 +47,14 @@ class MedicationDetailsDialog extends StatelessWidget {
         statusBadgeColor = Colors.grey.shade200;
         statusTextColor = Colors.grey.shade800;
         break;
+      case DoseStatus.snoozed:
+        statusBadgeColor = Colors.amber.shade50;
+        statusTextColor = Colors.amber.shade900;
+        break;
+      case DoseStatus.notScheduled:
+        statusBadgeColor = Colors.grey.shade100;
+        statusTextColor = Colors.grey.shade600;
+        break;
     }
 
     final scheduledTimeStr = reminder.time.format(context);

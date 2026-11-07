@@ -22,6 +22,8 @@ class _EditReminderDialogState extends State<EditReminderDialog> {
   late List<bool> _selectedDays;
   late bool _isOneTime;
   late DateTime _oneTimeDate;
+  late DateTime _startDate;
+  DateTime? _endDate;
 
   @override
   void initState() {
@@ -32,6 +34,10 @@ class _EditReminderDialogState extends State<EditReminderDialog> {
     _isAfterFood = widget.reminder.isAfterFood;
     _isOneTime = widget.reminder.isOneTime;
     _oneTimeDate = widget.reminder.oneTimeDate ?? DateTime.now();
+    _startDate = widget.reminder.startDate ??
+        widget.reminder.effectiveStartDate ??
+        DateTime.now();
+    _endDate = widget.reminder.endDate;
     _selectedDays = List.generate(
       7,
       (i) => widget.reminder.selectedDays.contains(i),
@@ -102,7 +108,10 @@ class _EditReminderDialogState extends State<EditReminderDialog> {
           ? [(_oneTimeDate.weekday - 1) % 7]
           : activeDayIndices,
       oneTimeDate: _isOneTime ? _oneTimeDate : null,
+      startDate: _isOneTime ? null : _startDate,
+      endDate: _isOneTime ? null : _endDate,
       clearOneTimeDate: !_isOneTime,
+      clearEndDate: !_isOneTime && _endDate == null,
     );
 
     Provider.of<ReminderProvider>(
@@ -348,6 +357,97 @@ class _EditReminderDialogState extends State<EditReminderDialog> {
                   );
                 }),
               ),
+            if (!_isOneTime) ...[
+              const SizedBox(height: 12),
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(
+                  Icons.date_range_rounded,
+                  color: Color(0xFF1F4D45),
+                ),
+                title: Text(
+                  'Starts: ${CalendarUtils.formatFullDateWithYear(_startDate)}',
+                  style: GoogleFonts.inter(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                trailing: TextButton(
+                  key: const Key('edit_reminder_change_start_date'),
+                  onPressed: () async {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: _startDate,
+                      firstDate: DateTime(2020),
+                      lastDate: DateTime(2035),
+                    );
+                    if (picked != null) {
+                      setState(
+                        () => _startDate = DateTime(
+                          picked.year,
+                          picked.month,
+                          picked.day,
+                        ),
+                      );
+                    }
+                  },
+                  child: const Text('Change'),
+                ),
+              ),
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(
+                  Icons.event_busy_rounded,
+                  color: Color(0xFF1F4D45),
+                ),
+                title: Text(
+                  _endDate != null
+                      ? 'Ends: ${CalendarUtils.formatFullDateWithYear(_endDate!)}'
+                      : 'Ends: None',
+                  style: GoogleFonts.inter(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: _endDate != null
+                        ? (isDark ? Colors.white : Colors.black87)
+                        : Colors.grey,
+                  ),
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_endDate != null)
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        onPressed: () => setState(() => _endDate = null),
+                        tooltip: 'Clear End Date',
+                      ),
+                    TextButton(
+                      key: const Key('edit_reminder_change_end_date'),
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: _endDate ?? _startDate,
+                          firstDate: _startDate,
+                          lastDate: DateTime(2035),
+                        );
+                        if (picked != null) {
+                          setState(
+                            () => _endDate = DateTime(
+                              picked.year,
+                              picked.month,
+                              picked.day,
+                            ),
+                          );
+                        }
+                      },
+                      child: Text(_endDate == null ? 'Set' : 'Change'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),

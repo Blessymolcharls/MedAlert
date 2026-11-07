@@ -182,7 +182,22 @@ class NotificationService {
       final tz.TZDateTime scheduledTime = _nextInstanceOfWeekday(
         flutterWeekdayMatch,
         reminder.time,
+        startDate: reminder.startDate ?? reminder.effectiveStartDate,
       );
+
+      // If reminder has an end date and the first scheduled occurrence exceeds it, skip
+      if (reminder.endDate != null) {
+        final endTZ = tz.TZDateTime(
+          tz.local,
+          reminder.endDate!.year,
+          reminder.endDate!.month,
+          reminder.endDate!.day,
+          23,
+          59,
+          59,
+        );
+        if (scheduledTime.isAfter(endTZ)) continue;
+      }
 
       final int notifId = _generateNotificationId(reminder.id, dayIndex);
       final String foodText = reminder.isAfterFood
@@ -241,7 +256,11 @@ class NotificationService {
   }
 
   /// Calculates the next occurrence of a weekday and time in local timezone.
-  tz.TZDateTime _nextInstanceOfWeekday(int weekday, TimeOfDay time) {
+  tz.TZDateTime _nextInstanceOfWeekday(
+    int weekday,
+    TimeOfDay time, {
+    DateTime? startDate,
+  }) {
     final tz.TZDateTime now = tz.TZDateTime.now(tz.local);
     int daysToAdd = (weekday - now.weekday) % 7;
     if (daysToAdd < 0) daysToAdd += 7;
@@ -257,6 +276,20 @@ class NotificationService {
 
     if (daysToAdd == 0 && scheduledDate.isBefore(now)) {
       scheduledDate = scheduledDate.add(const Duration(days: 7));
+    }
+
+    if (startDate != null) {
+      final startTZ = tz.TZDateTime(
+        tz.local,
+        startDate.year,
+        startDate.month,
+        startDate.day,
+        time.hour,
+        time.minute,
+      );
+      while (scheduledDate.isBefore(startTZ)) {
+        scheduledDate = scheduledDate.add(const Duration(days: 7));
+      }
     }
 
     return scheduledDate;

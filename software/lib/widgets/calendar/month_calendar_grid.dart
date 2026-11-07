@@ -256,9 +256,13 @@ class MonthCalendarGrid extends StatelessWidget {
               break;
             case DoseStatus.pending:
             case DoseStatus.upcoming:
+            case DoseStatus.snoozed:
               dotColor = isSelected
                   ? const Color(0xFFFFD54F)
                   : const Color(0xFFF57F17);
+              break;
+            case DoseStatus.notScheduled:
+              dotColor = Colors.transparent;
               break;
           }
 
